@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: alpine-milk-v
+Date: Wed, 02 Dec 2026 00:00:00 +0000
+Subject: [PATCH] media: coda: enable CODA980 on Sophgo SG2000/SG2002
+
+The Chips&Media Coda codec IP is present on the Sophgo CV18xx/SG200x SoCs
+and the sg2000-video-codec DT overlay exposes its CODA980 H.264 + JPEG
+nodes, but upstream gates CONFIG_VIDEO_CODA behind (ARCH_MXC ||
+COMPILE_TEST). On an ARCH_SOPHGO kernel the symbol cannot be enabled, so
+CONFIG_VIDEO_CODA=y is silently dropped by olddefconfig and the driver is
+never built - no coda.ko, no H.264 encoder.
+
+Accept ARCH_SOPHGO too.
+
+Signed-off-by: alpine-milk-v
+---
+ drivers/media/platform/chips-media/coda/Kconfig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/chips-media/coda/Kconfig b/drivers/media/platform/chips-media/coda/Kconfig
+index 0000000000..0000000001 100644
+--- a/drivers/media/platform/chips-media/coda/Kconfig
++++ b/drivers/media/platform/chips-media/coda/Kconfig
+@@ -3,7 +3,7 @@
+ config VIDEO_CODA
+ 	tristate "Chips&Media Coda multi-standard codec IP"
+ 	depends on V4L_MEM2MEM_DRIVERS
+-	depends on VIDEO_DEV && OF && (ARCH_MXC || COMPILE_TEST)
++	depends on VIDEO_DEV && OF && (ARCH_MXC || ARCH_SOPHGO || COMPILE_TEST)
+ 	select SRAM
+ 	select VIDEOBUF2_DMA_CONTIG
+ 	select VIDEOBUF2_VMALLOC
