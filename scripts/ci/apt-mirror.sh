@@ -38,8 +38,13 @@ http://mirrors.edge.kernel.org/ubuntu http://mirrors.tuna.tsinghua.edu.cn/ubuntu
 fi
 
 # Seconds allowed for one apt-get update / install.
+# The install timeout must be generous: on Ubuntu noble `qemu-system-riscv64`
+# is a meta package that pulls ~60MB of qemu-system-misc, and a slow mirror
+# needs longer than it takes to download that. Killing apt mid-unpack leaves a
+# half-installed package and makes `command -v` fail on a package that would
+# have worked.
 : "${APT_UPDATE_TIMEOUT:=240}"
-: "${APT_INSTALL_TIMEOUT:=900}"
+: "${APT_INSTALL_TIMEOUT:=1800}"
 
 apt_as_root() {
     if [ "$(id -u)" = "0" ]; then
