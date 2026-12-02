@@ -57,29 +57,15 @@ apk add --no-cache \
 
 # Install custom out-of-tree packages from the repo's packages/ tree.
 # packages/userspace/*.apk are installed into the rootfs; packages/kernel-modules
-# holds out-of-tree kernel modules (.ko) copied to the running kernel's module dir.
+# holds out-of-tree kernel modules. The kernel modules themselves are installed
+# by build.sh into /lib/modules/<kver>/ (kernel + extra/); do not re-copy them
+# here - `uname -r` inside a chroot returns the HOST kernel, so KVER can never
+# match the target one. A depmod run happens after kmod is installed.
 if [ -d /packages ]; then
     echo "Installing custom userspace packages..."
     for apk_pkg in /packages/userspace/*.apk; do
         [ -e "$apk_pkg" ] || continue
         apk add --allow-untrusted --no-cache "$apk_pkg"
-    done
-
-    echo "Installing custom kernel modules..."
-    KVER=$(uname -r 2>/dev/null || true)
-    # Recursive: out-of-tree builds leave .ko files in their source subdirs.
-    # while read (not a for over $(find)) keeps paths with spaces intact.
-    find /packages/kernel-modules -name '*.ko' 2>/dev/null |
-    while IFS= read -r ko; do
-        [ -e "$ko" ] || continue
-        if [ -n "$KVER" ] && [ -d "/lib/modules/$KVER" ]; then
-            mkdir -p "/lib/modules/$KVER/extra"
-            cp "$ko" "/lib/modules/$KVER/extra/"
-            depmod "$KVER" 2>/dev/null || true
-        else
-            mkdir -p /lib/modules/extra
-            cp "$ko" /lib/modules/extra/
-        fi
     done
 
     echo "Installing packaged firmware..."
@@ -119,6 +105,19 @@ for helper in hw-probe.sh hw-selftest.sh apply-overlays.sh; do
         cp "/$helper" /usr/local/bin/
         chmod +x "/usr/local/bin/$helper"
     fi
+done
+
+# Regenerate modules.dep / modules.*.map for every installed kernel version.
+# build.sh has already placed /lib/modules/<kver>/... in this rootfs. Run the
+# target kmod INSIDE the chroot - host `depmod` would write the wrong format
+# for a different architecture - and note that `uname -r` inside a chroot
+# returns the HOST kernel, so use the directory name instead.
+# kmod was installed above.
+echo "Running depmod for installed kernel modules..."
+for kv in /lib/modules/*; do
+    [ -d "$kv" ] || continue
+    depmod "$(basename "$kv")" 2>/dev/null \
+        || echo "  WARNING: depmod failed for $(basename "$kv")"
 done
 
 # DT overlays: enable the H.264 encoder + JPEG unit by default (the

@@ -491,6 +491,39 @@ if [ -z "$BOARD_DTB" ]; then
     exit 1
 fi
 echo "Board DTB: $BOARD_DTB"
+
+# ---------------------------------------------------------------------------
+# Install kernel modules.
+#
+# The full-image path used to copy ONLY Image + dtbs. The kernel was built
+# with CONFIG_MODULES=y and ~2000 CONFIG_*=m options, but `make modules`
+# output was thrown away: the shipped image had no /lib/modules/<kver>/ at
+# all, so on real hardware nothing that is `=m` could be loaded -
+# CONFIG_SOPHGO_CV1800B_C906L (C906L remoteproc), CONFIG_SOPHGO_CV1800B_ADC
+# (SARADC), CONFIG_VIDEO_GC2083, CONFIG_MEDIA_SUPPORT - and `modprobe
+# cv181x_tpu` could not find the out-of-tree TPU module either.
+#
+# QEMU cannot catch this: `qemu-system-* -machine virt` supplies its own
+# device tree and only needs built-in virtio, and scripts/hw-selftest.sh
+# SKIPs every SG2002 hardware check when it detects QEMU. It boots fine with
+# no modules at all.
+# ---------------------------------------------------------------------------
+KVER=""
+MODULES_STAGE=""
+if [ -z "$KERNEL_ONLY" ]; then
+    KVER=$(make -s kernelrelease 2>/dev/null | tail -1)
+    MODULES_STAGE="/project/modules-stage-${ARCH_TARGET}"
+    rm -rf "$MODULES_STAGE"
+    mkdir -p "$MODULES_STAGE"
+    # DEPMOD=true: skip the host depmod (wrong arch); run depmod inside the
+    # target chroot once every module (incl. out-of-tree) is in place.
+    make $KMAKE_CC INSTALL_MOD_PATH="$MODULES_STAGE" DEPMOD=true modules_install </dev/null >> "$KBUILD_LOG" 2>&1 || {
+        echo "!!! Kernel modules_install FAILED. Last 20 lines:"
+        tail -20 "$KBUILD_LOG"
+        exit 1
+    }
+    echo "Kernel modules staged for $KVER"
+fi
 cd /project
 
 # Build out-of-tree module sources: packages/kernel-modules/<name>/ with a
@@ -506,9 +539,24 @@ if [ -d /project/packages/kernel-modules ]; then
         [ -n "$buildsubdir" ] && MDIR="$moddir$buildsubdir" || MDIR="$moddir"
         [ -f "$MDIR/Makefile" ] || continue
         echo "Building out-of-tree modules: $(basename "$moddir")..."
+        # Drop any stale artifacts first so a previously-built .ko cannot be
+        # shipped if this rebuild fails.
+        make -C "$KERNEL_DIR" ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" M="$MDIR" clean </dev/null >/dev/null 2>&1 || true
         make -C "$KERNEL_DIR" ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" M="$MDIR" modules </dev/null >> "$KBUILD_LOG" 2>&1 \
             && echo "  modules OK: $(basename "$moddir")" \
             || echo "  WARNING: module build failed: $(basename "$moddir") (see kernel-build.log)"
+    done
+fi
+
+# Add any out-of-tree .ko into the staged module tree under extra/. Only .ko
+# files produced in THIS run are considered, because anything stale was just
+# cleaned above.
+if [ -n "$KVER" ] && [ -n "$MODULES_STAGE" ] && [ -d "$MODULES_STAGE/lib/modules/$KVER" ]; then
+    EXTRA_DIR="$MODULES_STAGE/lib/modules/$KVER/extra"
+    mkdir -p "$EXTRA_DIR"
+    find /project/packages/kernel-modules -name '*.ko' 2>/dev/null | while IFS= read -r ko; do
+        [ -e "$ko" ] || continue
+        cp "$ko" "$EXTRA_DIR/"
     done
 fi
 
@@ -609,6 +657,15 @@ echo "Running second-stage setup..."
 cp scripts/second-stage.sh $ROOTFS_DIR/
 cp scripts/hw-probe.sh scripts/hw-selftest.sh scripts/apply-overlays.sh $ROOTFS_DIR/ 2>/dev/null || true
 cp -r packages $ROOTFS_DIR/packages 2>/dev/null || true
+
+# Install the kernel modules staged in Step 1 into the rootfs.
+# /lib/modules/<kver>/kernel/... + extra/; second-stage.sh runs depmod inside
+# the chroot afterwards.
+if [ -n "$MODULES_STAGE" ] && [ -d "$MODULES_STAGE/lib/modules" ]; then
+    mkdir -p $ROOTFS_DIR/lib/modules
+    cp -a "$MODULES_STAGE/lib/modules/." $ROOTFS_DIR/lib/modules/
+    echo "Installed kernel modules for $KVER into rootfs."
+fi
 
 # Mount proc/sys/dev for chroot
 mount -t proc proc $ROOTFS_DIR/proc 2>/dev/null || true
